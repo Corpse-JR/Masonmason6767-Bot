@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -23,8 +24,20 @@ def http(url, data=None, headers=None):
     req = urllib.request.Request(
         url, data=data, headers={"User-Agent": USER_AGENT, **(headers or {})}
     )
-    with urllib.request.urlopen(req, timeout=30) as res:
-        return res.read().decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            return res.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as err:
+        host = urllib.parse.urlsplit(url).hostname  # never print the full URL
+        detail = err.read().decode("utf-8", "replace")[:150]
+        raise RuntimeError(f"HTTP {err.code} from {host}: {detail}") from None
+
+
+def secret(name):
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"the {name} secret is empty or missing (check its spelling)")
+    return value
 
 
 def to_epoch(iso):
@@ -92,10 +105,10 @@ def check_tiktok(state):
 
 # ---------- Twitch ----------
 def twitch_get(path, params):
-    client_id = os.environ["TWITCH_CLIENT_ID"]
+    client_id = secret("TWITCH_CLIENT_ID")
     body = urllib.parse.urlencode({
         "client_id": client_id,
-        "client_secret": os.environ["TWITCH_CLIENT_SECRET"],
+        "client_secret": secret("TWITCH_CLIENT_SECRET"),
         "grant_type": "client_credentials",
     }).encode()
     token = json.loads(http("https://id.twitch.tv/oauth2/token", data=body))["access_token"]
@@ -145,7 +158,10 @@ def post(content):
         "content": f"{ping} {content}".strip(),
         "allowed_mentions": {"parse": ["everyone", "roles"] if ping else []},
     }
-    http(os.environ["DISCORD_WEBHOOK_URL"], data=json.dumps(payload).encode(),
+    url = secret("DISCORD_WEBHOOK_URL")
+    if not url.startswith("https://"):
+        raise RuntimeError("DISCORD_WEBHOOK_URL should start with https://")
+    http(url, data=json.dumps(payload).encode(),
          headers={"Content-Type": "application/json"})
 
 
